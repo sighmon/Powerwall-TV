@@ -967,6 +967,13 @@ final class HouseLighting {
     private var buildingMaterials: [SCNMaterial] = []
     private var windowMaterials: [SCNMaterial] = []
     private var interiorLight: Float = -1
+    private var interiorLightShown: Float = 0
+    private var interiorLightFade: Task<Void, Never>?
+    /// The window glow eases over this long when the home crosses 200 W.
+    static let interiorLightFadeDuration: TimeInterval = 1.2
+    /// True while the panes are easing on or off, so the view keeps drawing.
+    var onInteriorLightsAnimating: ((Bool) -> Void)?
+    var interiorLightLevel: Float { interiorLightShown }
     private var parkedVehicle: SCNNode?
     private(set) var solarOption: SolarOption = .panels
     private(set) var vehicleModel: VehicleModel = .generic
@@ -1231,12 +1238,46 @@ final class HouseLighting {
     }
 
     /// White glow on the window panes while the home is drawing power.
+    /// Crossing the threshold fades the glow instead of cutting it.
     func setInteriorLights(homeW: Double, vehicleW: Double) {
         let on: Float = Self.interiorLightsOn(homeW: homeW, vehicleW: vehicleW) ? 1 : 0
         guard on != interiorLight else { return }
         interiorLight = on
+        fadeInteriorLight(to: on)
+    }
+
+    private func fadeInteriorLight(to target: Float) {
+        interiorLightFade?.cancel()
+        let from = interiorLightShown
+        guard abs(from - target) > 0.001 else {
+            applyInteriorLight(target)
+            onInteriorLightsAnimating?(false)
+            return
+        }
+        onInteriorLightsAnimating?(true)
+        interiorLightFade = Task { @MainActor in
+            let start = Date()
+            while !Task.isCancelled {
+                let t = min(1, Date().timeIntervalSince(start) / Self.interiorLightFadeDuration)
+                let eased = Float(t * t * (3 - 2 * t))
+                applyInteriorLight(from + (target - from) * eased)
+                if t >= 1 { break }
+                do {
+                    try await Task.sleep(nanoseconds: 16_666_667)
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
+            applyInteriorLight(target)
+            onInteriorLightsAnimating?(false)
+        }
+    }
+
+    private func applyInteriorLight(_ value: Float) {
+        interiorLightShown = value
         for material in windowMaterials {
-            material.setValue(NSNumber(value: on), forKey: "interiorLight")
+            material.setValue(NSNumber(value: value), forKey: "interiorLight")
         }
     }
 
@@ -1644,7 +1685,7 @@ final class HouseLighting {
         }
     }
 
-    /// Adds a warm interior glow to the imported window glass. `interiorLight` is 0 or 1.
+    /// Adds a white interior glow to the imported window glass. `interiorLight` is 0…1.
     private func configureWindowLights() {
         let surface = """
         #pragma arguments

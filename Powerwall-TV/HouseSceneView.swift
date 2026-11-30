@@ -677,6 +677,11 @@ final class HouseSceneController {
         if camera.parent == nil { scene.rootNode.addChildNode(camera) }
         let house = scene.rootNode.childNode(withName: "ResidentialClassic", recursively: true) ?? scene.rootNode
         lighting = HouseLighting(root: house)
+        lighting?.onInteriorLightsAnimating = { [weak self] animating in
+            guard let self else { return }
+            self.lightsAnimating = animating
+            self.publishReveal()
+        }
         PowerFlowObstacles.coverFlows(house: house)
         let cameraPosition = SIMD3<Float>(Float(camera.position.x), Float(camera.position.y), Float(camera.position.z))
         batteryBar = PowerwallLevelBar(house: house, cameraPosition: cameraPosition)
@@ -809,7 +814,7 @@ final class HouseSceneController {
         fadeTarget = nil
         guard isRevealingWeather else { return }
         isRevealingWeather = false
-        onRevealChange?(false)
+        publishReveal()
     }
 
     private func weatherParameters(_ sample: HouseWeatherSample, heading: Double) -> HouseLightingParameters {
@@ -835,7 +840,7 @@ final class HouseSceneController {
         fadeTask?.cancel()
         if !isRevealingWeather {
             isRevealingWeather = true
-            onRevealChange?(true)
+            publishReveal()
         }
         let task = Task { @MainActor in
             var elapsed: TimeInterval = 0
@@ -873,9 +878,15 @@ final class HouseSceneController {
             fadeTask = nil
             fadeTarget = nil
             isRevealingWeather = false
-            onRevealChange?(false)
+            publishReveal()
         }
         fadeTask = task
+    }
+
+    private var lightsAnimating = false
+
+    private func publishReveal() {
+        onRevealChange?(isRevealingWeather || lightsAnimating)
     }
 
     /// The fade loop reads this so a focus change applies on the next step.
@@ -895,13 +906,14 @@ final class HouseSceneController {
         )
     }
 
-    /// Repositions the sun from the clock without fetching WeatherKit again.
+    /// Moves the sun from the clock without fetching WeatherKit again.
+    /// The wash fades so a palette step does not cut.
     func advanceSkyClock() {
         if demoSky != nil { return }
         if let sample {
-            apply(sample: sample, heading: heading, animated: false)
+            apply(sample: sample, heading: heading, animated: false, fadeIn: true)
         } else {
-            applyClockLighting(heading: heading, animated: false)
+            applyClockLighting(heading: heading, animated: false, fadeIn: true)
         }
     }
 
@@ -927,7 +939,7 @@ final class HouseSceneController {
     var rainIntensity: Float { lighting?.rainIntensity ?? 0 }
     var snowIntensity: Float { lighting?.snowIntensity ?? 0 }
 
-    private func applyClockLighting(heading: Double, animated: Bool = true) {
+    private func applyClockLighting(heading: Double, animated: Bool = true, fadeIn: Bool = false) {
         self.heading = heading
         guard lighting != nil else { return }
         let sun = HouseSky.clockSun(at: Date(), heading: heading)
@@ -939,7 +951,7 @@ final class HouseSceneController {
             condition: .clear,
             precipitationMillimetresPerHour: 0
         )
-        lighting?.apply(parameters, animated: animated)
+        present(parameters, animated: animated, fadeIn: fadeIn)
     }
 }
 

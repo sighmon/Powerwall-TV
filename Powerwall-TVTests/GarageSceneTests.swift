@@ -450,6 +450,15 @@ struct GarageSceneTests {
         #expect(door?.isHidden == true)
     }
 
+    @Test @MainActor func clockSkyStepsFadeInsteadOfSnapping() {
+        let controller = HouseSceneController()
+        controller.prepareIfNeeded()
+        var revealed = false
+        controller.onRevealChange = { revealed = $0 }
+        controller.advanceSkyClock()
+        #expect(revealed)
+    }
+
     @Test @MainActor func demoSkyStaysPutWhenTheClockAdvances() {
         let controller = HouseSceneController()
         controller.prepareIfNeeded()
@@ -1548,6 +1557,20 @@ struct GarageSceneTests {
         #expect(HouseLighting.interiorLightsOn(homeW: 201, vehicleW: 0) == true)
         #expect(HouseLighting.interiorLightsOn(homeW: 2500, vehicleW: 2300) == false)
         #expect(HouseLighting.interiorLightsOn(homeW: 2500, vehicleW: 2200) == true)
+    }
+
+    @Test @MainActor func interiorLightsFadeOnAndOff() async {
+        let lighting = HouseLighting(root: SCNNode())
+        lighting.setInteriorLights(homeW: 400, vehicleW: 0)
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        let rising = lighting.interiorLightLevel
+        #expect(rising > 0.02 && rising < 0.95)
+        try? await Task.sleep(nanoseconds: 1_300_000_000)
+        #expect(lighting.interiorLightLevel > 0.98)
+        lighting.setInteriorLights(homeW: 0, vehicleW: 0)
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        let falling = lighting.interiorLightLevel
+        #expect(falling < 0.98 && falling > 0.02)
     }
 
     @Test func idlePausePaintsTheRibbonBaseColour() {
