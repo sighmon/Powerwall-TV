@@ -1559,18 +1559,39 @@ struct GarageSceneTests {
         #expect(HouseLighting.interiorLightsOn(homeW: 2500, vehicleW: 2200) == true)
     }
 
+    @Test func interiorLightFadeEasesInsteadOfCutting() {
+        #expect(HouseLighting.interiorLightFadeLevel(from: 0, to: 1, elapsed: 0) == 0)
+        let rising = HouseLighting.interiorLightFadeLevel(from: 0, to: 1, elapsed: 0.4)
+        #expect(rising > 0.05 && rising < 0.7)
+        #expect(abs(HouseLighting.interiorLightFadeLevel(from: 0, to: 1, elapsed: 1.2) - 1) < 0.001)
+        let falling = HouseLighting.interiorLightFadeLevel(from: 1, to: 0, elapsed: 0.4)
+        #expect(falling < 0.95 && falling > 0.3)
+    }
+
     @Test @MainActor func interiorLightsFadeOnAndOff() async {
         let lighting = HouseLighting(root: SCNNode())
+        var animating = false
+        lighting.onInteriorLightsAnimating = { animating = $0 }
         lighting.setInteriorLights(homeW: 400, vehicleW: 0)
-        try? await Task.sleep(nanoseconds: 120_000_000)
-        let rising = lighting.interiorLightLevel
-        #expect(rising > 0.02 && rising < 0.95)
-        try? await Task.sleep(nanoseconds: 1_300_000_000)
-        #expect(lighting.interiorLightLevel > 0.98)
+        // The fade task has not run yet, so the panes are still dark and the view is asked to draw.
+        #expect(animating)
+        #expect(lighting.interiorLightLevel == 0)
+        let on = await interiorLightSettled(lighting, level: 1, animating: { animating })
+        #expect(on)
         lighting.setInteriorLights(homeW: 0, vehicleW: 0)
-        try? await Task.sleep(nanoseconds: 120_000_000)
-        let falling = lighting.interiorLightLevel
-        #expect(falling < 0.98 && falling > 0.02)
+        #expect(animating)
+        #expect(lighting.interiorLightLevel > 0.98)
+        let off = await interiorLightSettled(lighting, level: 0, animating: { animating })
+        #expect(off)
+    }
+
+    private func interiorLightSettled(_ lighting: HouseLighting, level: Float, animating: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            if abs(lighting.interiorLightLevel - level) < 0.02 && !animating() { return true }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return abs(lighting.interiorLightLevel - level) < 0.02 && !animating()
     }
 
     @Test func idlePausePaintsTheRibbonBaseColour() {

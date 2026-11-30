@@ -971,6 +971,15 @@ final class HouseLighting {
     private var interiorLightFade: Task<Void, Never>?
     /// The window glow eases over this long when the home crosses 200 W.
     static let interiorLightFadeDuration: TimeInterval = 1.2
+
+    /// Glow at `elapsed` seconds into a fade. Smoothstep, so the first frames stay near the start.
+    static func interiorLightFadeLevel(from: Float, to: Float, elapsed: TimeInterval,
+                                       duration: TimeInterval = interiorLightFadeDuration) -> Float {
+        let span = max(duration, 0.001)
+        let t = Float(min(1, max(0, elapsed / span)))
+        let eased = t * t * (3 - 2 * t)
+        return from + (to - from) * eased
+    }
     /// True while the panes are easing on or off, so the view keeps drawing.
     var onInteriorLightsAnimating: ((Bool) -> Void)?
     var interiorLightLevel: Float { interiorLightShown }
@@ -1258,10 +1267,9 @@ final class HouseLighting {
         interiorLightFade = Task { @MainActor in
             let start = Date()
             while !Task.isCancelled {
-                let t = min(1, Date().timeIntervalSince(start) / Self.interiorLightFadeDuration)
-                let eased = Float(t * t * (3 - 2 * t))
-                applyInteriorLight(from + (target - from) * eased)
-                if t >= 1 { break }
+                let level = Self.interiorLightFadeLevel(from: from, to: target, elapsed: Date().timeIntervalSince(start))
+                applyInteriorLight(level)
+                if abs(level - target) < 0.001 { break }
                 do {
                     try await Task.sleep(nanoseconds: 16_666_667)
                 } catch {
