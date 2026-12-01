@@ -208,13 +208,26 @@ struct GaragePresentation: Equatable {
     /// The car the garage should show. A connector that is charging (state 1) wins, in list order,
     /// which is the same VIN the kW readout uses. A connector moving energy without that state,
     /// including vehicle-to-home, is next. A car that is only plugged in is used when nothing is
-    /// charging. Local Wall Connector vitals have no VIN, so the last charging VIN is the fallback.
+    /// charging. A charger with no VIN that is charging or moving energy is an unknown car, so the
+    /// last charging VIN is not reused. That fallback is only for a connector that is plugged in
+    /// and idle, which is what local vitals look like before a session reports a VIN.
     static func connectedVIN(wallConnectors: [WallConnector], fallbackVIN: String) -> String? {
         if let liveVIN = rankedVIN(wallConnectors: wallConnectors, includePlugged: true) {
             return liveVIN
         }
+        if wallConnectors.contains(where: isUnidentifiedAndActive) {
+            return nil
+        }
         let normalizedFallbackVIN = fallbackVIN.trimmingCharacters(in: .whitespacesAndNewlines)
         return normalizedFallbackVIN.isEmpty ? nil : normalizedFallbackVIN
+    }
+
+    /// No VIN, and either charging or moving more than 10 W. Not a remembered Tesla.
+    private static func isUnidentifiedAndActive(_ connector: WallConnector) -> Bool {
+        let vin = connector.vin?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard vin.isEmpty else { return false }
+        if connector.isVehicleCharging { return true }
+        return abs(connector.wallConnectorPower ?? 0) > 10
     }
 
     /// VIN to remember after this sample. Plugged-in-only connectors do not replace the last car

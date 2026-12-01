@@ -75,6 +75,24 @@ struct GarageSceneTests {
         #expect(fallback.paintColorOverride == "1,2,3,0.2,0.1")
         #expect(fallback.solar == .roof)
 
+        let unnamedCharging = PowerwallData(
+            battery: charging.battery,
+            load: charging.load,
+            solar: charging.solar,
+            site: charging.site,
+            wallConnectors: [.init(vin: nil, din: "10.0.0.8", wallConnectorState: 1, wallConnectorPower: 7000)]
+        )
+        let generic = GaragePresentation.make(
+            data: unnamedCharging,
+            fallbackVIN: cybertruck,
+            appearances: [cybertruck: VehicleAppearance(exteriorColor: "Red", paintColorOverride: nil, colorizerRemap: false, carType: "modely")],
+            solar: .panels
+        )
+        #expect(generic.showVehicle)
+        #expect(generic.model == .generic)
+        #expect(generic.exteriorColor == nil)
+        #expect(GaragePresentation.connectedVIN(wallConnectors: unnamedCharging.wallConnectors, fallbackVIN: cybertruck) == nil)
+
         let idle = PowerwallData(
             battery: charging.battery,
             load: charging.load,

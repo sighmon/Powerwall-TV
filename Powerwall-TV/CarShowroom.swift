@@ -220,7 +220,7 @@ enum CarShowroom {
         lastCar: String? = nil
     ) -> CarShowroomRequest {
         var owned: [CarShowroomRequest] = []
-        if let parked = request(
+        let parked = request(
             data: data,
             fallbackVIN: fallbackVIN,
             appearances: appearances,
@@ -228,7 +228,8 @@ enum CarShowroom {
             vehicles: vehicles,
             charges: charges,
             displayBoost: displayBoost
-        ) {
+        )
+        if let parked {
             owned.append(parked)
         }
         for vehicle in vehicles {
@@ -241,7 +242,8 @@ enum CarShowroom {
             owned = owned.map(DemoHouseTour.applyingExampleFleetData)
         }
         var opened = lineup(owned: owned)
-        opened.startIndex = ShowroomLastCar.index(of: lastCar, in: opened) ?? 0
+        // The car in the garage wins. Last-browsed only applies when nothing is connected.
+        opened.startIndex = parked == nil ? (ShowroomLastCar.index(of: lastCar, in: opened) ?? 0) : 0
         return opened
     }
 

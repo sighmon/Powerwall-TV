@@ -420,6 +420,22 @@ struct ShowroomPaintAndLastCarTests {
         #expect(open("vin:\(carB)", vehicles: [vehicles[0]]).startIndex == 0)
         #expect(open(nil).startIndex == 0)
         #expect(open("garbage").startIndex == 0)
+
+        let genericVIN = "5YJ000000NF000001"
+        let charging = PowerwallData(
+            battery: .init(instantPower: 0, count: 1),
+            load: .init(instantPower: 0),
+            solar: .init(instantPower: 0, energyExported: 0),
+            site: .init(instantPower: 0),
+            wallConnectors: [.init(vin: genericVIN, din: "1", wallConnectorState: 1, wallConnectorPower: 7000)]
+        )
+        let whileCharging = CarShowroom.select(
+            data: charging, fallbackVIN: carA, appearances: [:], solar: .panels,
+            vehicles: vehicles, charges: [:], displayBoost: 4, isDemoMode: false, lastCar: "vin:\(carA)"
+        )
+        #expect(whileCharging.startIndex == 0)
+        #expect(CarShowroom.entry(in: whileCharging, at: 0).model == .generic)
+        #expect(CarShowroom.entry(in: whileCharging, at: 0).vin == genericVIN)
     }
 
     @Test func lastCarSavesLoadsSkipsDemoAndClears() {
