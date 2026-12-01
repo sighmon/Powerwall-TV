@@ -376,7 +376,7 @@ struct SettingsView: View {
 #if !os(tvOS)
                 .pickerStyle(.menu)
 #endif
-                Text("Automatic uses the car's own unit, then your region's. Selecting the car details in the showroom also switches between psi, bar and kPa.")
+                Text("Automatic uses the car's own unit, then your region's. On iPhone, iPad and Mac, selecting the car details in the showroom also switches between psi, bar and kPa.")
                     .font(.footnote)
                     .foregroundColor(.gray)
                 Toggle("Prevent screen saver from showing", isOn: $preventScreenSaver)

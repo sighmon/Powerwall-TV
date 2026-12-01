@@ -769,6 +769,13 @@ struct CarShowroomView: View {
     var onDismiss: () -> Void
     /// Same key as Settings → Display → Tyre pressure. The details tap only writes this; it never calls Fleet.
     @AppStorage(TyrePressureSetting.storageKey) private var tyrePressureSetting = TyrePressureSetting.automatic.rawValue
+    /// Same Display toggles as the home summary and controls. The showroom fills the window, so both overlap the car.
+    @AppStorage("autoHideSummaryOnOverlap") private var autoHideSummary = false
+    @AppStorage("autoHideButtonsOnOverlap") private var autoHideButtons = false
+    @State private var hideShowroomSummary = false
+    @State private var hideShowroomChrome = false
+    @State private var showroomSummaryHideTask: DispatchWorkItem?
+    @State private var showroomChromeHideTask: DispatchWorkItem?
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var scene: SCNScene?
     /// The car the current scene was built for, so one change builds one scene.
@@ -786,38 +793,32 @@ struct CarShowroomView: View {
     @State private var pendingModelStep = 0
     #if os(tvOS)
     private enum ShowroomFocus: Hashable {
+        /// Resting focus. Swipes orbit the car and do not walk the chrome.
+        case stage
         case previous
         case next
         case close
-        case details
     }
     @FocusState private var showroomFocus: ShowroomFocus?
 
-    /// Left and right move between the lineup arrows. Up walks to the details panel on an owned car,
-    /// then Close. Down from those returns to the next-car arrow. Elsewhere, up and down change colour.
+    /// Left and right move between the lineup arrows once they have focus. Up walks to Close.
+    /// Down from Close returns to the next-car arrow. Elsewhere, up and down change colour.
     private struct ShowroomRemote: ViewModifier {
         let item: ShowroomFocus
         let browses: Bool
-        var hasDetails = false
         var focus: FocusState<ShowroomFocus?>.Binding
         let shift: (Int) -> Void
 
         func body(content: Content) -> some View {
             content.onMoveCommand { direction in
                 switch direction {
-                case .left where !browses && item == .close:
-                    focus.wrappedValue = .details
-                case .right where item == .details:
-                    focus.wrappedValue = .close
                 case .left where browses:
                     focus.wrappedValue = .previous
                 case .right where browses:
                     focus.wrappedValue = .next
                 case .up where browses && (item == .previous || item == .next):
-                    focus.wrappedValue = hasDetails ? .details : .close
-                case .up where browses && item == .details:
                     focus.wrappedValue = .close
-                case .down where browses && (item == .details || item == .close):
+                case .down where browses && item == .close:
                     focus.wrappedValue = .next
                 case .up:
                     shift(1)
@@ -888,19 +889,27 @@ struct CarShowroomView: View {
                 carDetails(valueFont: valueFont, labelFont: labelFont, width: labelWidth(in: proxy))
                     .padding(.top, chromeInset(proxy.safeAreaInsets.top))
                     .padding(.leading, chromeInset(proxy.safeAreaInsets.leading))
+                    .showroomChromeHidden(hideShowroomSummary)
             }
             .overlay(alignment: .topTrailing) {
                 closeButton
                     .padding(.top, closeInset(proxy.safeAreaInsets.top))
                     .padding(.trailing, closeInset(proxy.safeAreaInsets.trailing, edge: .trailing))
+                    .showroomChromeHidden(hideShowroomChrome)
             }
             .overlay(alignment: .bottomLeading) {
                 if browses {
                     catalogueArrows
                         .padding(.leading, chromeInset(proxy.safeAreaInsets.leading))
                         .padding(.bottom, chromeInset(proxy.safeAreaInsets.bottom))
+                        .showroomChromeHidden(hideShowroomChrome)
                 }
             }
+            #if os(tvOS)
+            .overlay(alignment: .center) {
+                showroomStageFocus
+            }
+            #endif
             .overlay(alignment: .bottom) {
                 #if !os(tvOS)
                 if editing {
@@ -915,18 +924,133 @@ struct CarShowroomView: View {
                 browseIndex = request.startIndex
                 rebuildScene()
             }
+            scheduleShowroomChromeHide()
+            scheduleShowroomSummaryHide()
         }
+        .onDisappear {
+            showroomChromeHideTask?.cancel()
+            showroomSummaryHideTask?.cancel()
+        }
+        .onChange(of: autoHideButtons) { enabled in
+            showroomChromeHideTask?.cancel()
+            if enabled {
+                scheduleShowroomChromeHide()
+            } else if hideShowroomChrome {
+                withAnimation(.easeInOut(duration: 0.25)) { hideShowroomChrome = false }
+            }
+        }
+        .onChange(of: autoHideSummary) { enabled in
+            showroomSummaryHideTask?.cancel()
+            if enabled {
+                scheduleShowroomSummaryHide()
+            } else if hideShowroomSummary {
+                withAnimation(.easeInOut(duration: 0.25)) { hideShowroomSummary = false }
+            }
+        }
+        #if os(iOS)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 8).onChanged { _ in
+                revealShowroomOverlaysIfHidden()
+            }
+        )
+        #endif
+        #if os(macOS)
+        .onContinuousHover { _ in
+            revealShowroomOverlaysIfHidden()
+        }
+        #endif
         // A step, a colour, or a paint that arrives from Fleet while open: one new scene, new glow.
         .onChange(of: displayed) { rebuildScene() }
         .task(id: current.id) { await whileShowing(current) }
         #if os(tvOS)
         .focusSection()
-        .defaultFocus($showroomFocus, browses ? .next : .close, priority: .userInitiated)
+        .defaultFocus($showroomFocus, .stage, priority: .userInitiated)
+        .onChange(of: showroomFocus) { item in
+            guard item != nil, item != .stage else { return }
+            if autoHideButtons { scheduleShowroomChromeHide() }
+            if autoHideSummary { scheduleShowroomSummaryHide() }
+        }
         #endif
         #if !os(iOS)
         .onExitCommand(perform: onDismiss)
         #endif
     }
+
+    /// Same 3 second idle as the home overlays. Pointer motion only brings them back after they have hidden.
+    private func revealShowroomOverlaysIfHidden() {
+        let showChrome = autoHideButtons && hideShowroomChrome
+        let showSummary = autoHideSummary && hideShowroomSummary
+        guard showChrome || showSummary else { return }
+        showroomChromeHideTask?.cancel()
+        showroomSummaryHideTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.25)) {
+            if showChrome { hideShowroomChrome = false }
+            if showSummary { hideShowroomSummary = false }
+        }
+        if autoHideButtons { scheduleShowroomChromeHide() }
+        if autoHideSummary { scheduleShowroomSummaryHide() }
+    }
+
+    private func scheduleShowroomChromeHide() {
+        showroomChromeHideTask?.cancel()
+        guard autoHideButtons else { return }
+        let work = DispatchWorkItem {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                hideShowroomChrome = true
+            }
+            #if os(tvOS)
+            DispatchQueue.main.async {
+                guard hideShowroomChrome else { return }
+                showroomFocus = .stage
+            }
+            #endif
+        }
+        showroomChromeHideTask = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    private func scheduleShowroomSummaryHide() {
+        showroomSummaryHideTask?.cancel()
+        guard autoHideSummary else { return }
+        let work = DispatchWorkItem {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                hideShowroomSummary = true
+            }
+        }
+        showroomSummaryHideTask = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    #if os(tvOS)
+    /// Holds focus while the car is being turned. Select or play/pause walks to the arrows or Close.
+    private var showroomStageFocus: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .focusable(interactions: .activate)
+            .focusEffectDisabled()
+            .focused($showroomFocus, equals: .stage)
+            .accessibilityLabel("Rotate car")
+            .onMoveCommand { _ in
+                showroomFocus = .stage
+            }
+            .onTapGesture { presentShowroomChrome() }
+            .onPlayPauseCommand { presentShowroomChrome() }
+    }
+
+    private func presentShowroomChrome() {
+        if autoHideButtons || autoHideSummary {
+            showroomChromeHideTask?.cancel()
+            showroomSummaryHideTask?.cancel()
+            withAnimation(.easeInOut(duration: 0.25)) {
+                if autoHideButtons { hideShowroomChrome = false }
+                if autoHideSummary { hideShowroomSummary = false }
+            }
+            if autoHideButtons { scheduleShowroomChromeHide() }
+            if autoHideSummary { scheduleShowroomSummaryHide() }
+        }
+        showroomFocus = browses ? .next : .close
+    }
+    #endif
 
     /// Lifts the edit arrows above the catalogue pair on a narrow phone.
     private func editBottomInset(_ proxy: GeometryProxy) -> CGFloat {
@@ -1079,21 +1203,19 @@ struct CarShowroomView: View {
     }
     #endif
 
-    /// The owned car's panel is a button only when it has a tyre row to step.
-    private var detailsFocusable: Bool {
-        guard !current.browsesCatalogue, let info = info(current) else { return false }
-        return info.nextPressureSetting(current: pressureSetting) != nil
-    }
-
     private var pressureSetting: TyrePressureSetting {
         TyrePressureSetting(stored: tyrePressureSetting)
     }
 
     /// Left column under the charge lines: one SF Symbol per row, same bold label font and 60% white.
-    /// Rows Fleet did not send are not drawn. With a tyre row, a tap, click or tvOS select steps the
+    /// Rows Fleet did not send are not drawn. With a tyre row, a tap or click steps the
     /// tyre unit psi → bar → kPa. That only changes the stored setting and redraws from memory.
+    /// tvOS leaves the rows as text so the remote does not treat them as a button.
     @ViewBuilder
     private func vehicleInfoPanel(_ info: VehicleInfo, labelFont: Font) -> some View {
+        #if os(tvOS)
+        vehicleInfoRows(info, labelFont: labelFont)
+        #else
         if let next = info.nextPressureSetting(current: pressureSetting) {
             Button {
                 tyrePressureSetting = next.rawValue
@@ -1104,13 +1226,10 @@ struct CarShowroomView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Vehicle details")
             .accessibilityHint("Shows tyre pressure in \(next.title)")
-            #if os(tvOS)
-            .focused($showroomFocus, equals: .details)
-            .modifier(ShowroomRemote(item: .details, browses: browses, hasDetails: true, focus: $showroomFocus, shift: { shiftColour($0) }))
-            #endif
         } else {
             vehicleInfoRows(info, labelFont: labelFont)
         }
+        #endif
     }
 
     private func vehicleInfoRows(_ info: VehicleInfo, labelFont: Font) -> some View {
@@ -1258,7 +1377,6 @@ struct CarShowroomView: View {
         .modifier(ShowroomRemote(
             item: delta > 0 ? .next : .previous,
             browses: true,
-            hasDetails: detailsFocusable,
             focus: $showroomFocus,
             shift: { shiftColour($0) }
         ))
@@ -1309,6 +1427,8 @@ struct CarShowroomView: View {
     /// The stage fades out first. The next model is fitted while it is invisible, then fades in,
     /// so the unfitted mesh never flashes larger than the window.
     private func step(_ delta: Int) {
+        scheduleShowroomChromeHide()
+        scheduleShowroomSummaryHide()
         guard browses else { return }
         pendingModelStep += delta
         guard !modelFadingOut else { return }
@@ -1643,6 +1763,22 @@ private struct CarShowroomIOS: UIViewRepresentable {
     }
 }
 #endif
+
+private extension View {
+    /// tvOS drops hidden chrome from the focus system so the stage catcher keeps the remote.
+    func showroomChromeHidden(_ hidden: Bool) -> some View {
+        #if os(tvOS)
+        opacity(hidden ? 0 : 1)
+            .animation(.easeInOut(duration: 0.25), value: hidden)
+            .disabled(hidden)
+            .allowsHitTesting(!hidden)
+        #else
+        opacity(hidden ? 0 : 1)
+            .animation(.easeInOut(duration: 0.25), value: hidden)
+            .allowsHitTesting(!hidden)
+        #endif
+    }
+}
 
 #if !os(tvOS)
 /// Up and down step colour while the edit arrows are on screen. Wheels have no key.
