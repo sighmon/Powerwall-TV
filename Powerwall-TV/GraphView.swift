@@ -15,6 +15,8 @@ struct GraphView: View {
     @ObservedObject var viewModel: PowerwallViewModel
     @FocusState private var isGraphFocused: Bool
     @State private var selectedGraph: GraphType
+    @State private var animateFigures = false
+    @State private var selection: GraphSelection?
     @Environment(\.dismiss) private var dismiss
 
     init(viewModel: PowerwallViewModel, initialGraph: GraphType = .battery) {
@@ -219,10 +221,16 @@ struct GraphView: View {
             Text(selectedGraph.title)
                 .font(.title)
                 .accessibilityIdentifier("selectedGraphTitle")
-            Text("\(viewModel.currentDateLabel) · \(selectedGraph.subtitle) · \(selectedEnergyTotalLabel) kWh")
-                .opacity(0.6)
-                .fontWeight(.bold)
-                .font(.footnote)
+            HStack(spacing: 4) {
+                Text("\(viewModel.currentDateLabel) · \(selectedGraph.subtitle) ·")
+                Text(selectedEnergyTotalLabel)
+                    .contentTransition(.numericText())
+                    .animation(animateFigures ? .snappy(duration: 0.65) : nil, value: selectedEnergyTotalLabel)
+                Text("kWh")
+            }
+            .opacity(0.6)
+            .fontWeight(.bold)
+            .font(.footnote)
             Chart {
                 // Define data points with invisible PointMarks to set the chart's scale
                 ForEach(powerHistory, id: \.date) { point in
@@ -347,6 +355,30 @@ struct GraphView: View {
                                 }
                             }
                         }
+                        if let selection {
+                            graphSelectionMarks(
+                                selection: selection,
+                                proxy: proxy,
+                                plotOrigin: plotOrigin
+                            )
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    #if !os(tvOS)
+                    .gesture(graphScrub(proxy: proxy, plotOrigin: plotOrigin, origin: .power))
+                    #endif
+                    #if os(macOS)
+                    .onContinuousHover { phase in
+                        hoverGraph(phase, proxy: proxy, plotOrigin: plotOrigin, origin: .power)
+                    }
+                    #endif
+                    .overlay {
+                        graphCalloutAnchor(
+                            proxy: proxy,
+                            plotOrigin: plotOrigin,
+                            origin: .power,
+                            value: (selection?.power.value ?? 0) / valuetoKw
+                        )
                     }
                 }
             }
@@ -366,10 +398,16 @@ struct GraphView: View {
             }
 
             // Battery Percentage Chart
-            Text("CHARGE LEVEL · \(latestBatteryPercentageLabel)%")
-                .opacity(0.6)
-                .fontWeight(.bold)
-                .font(.footnote)
+            HStack(spacing: 4) {
+                Text("CHARGE LEVEL ·")
+                Text(latestBatteryPercentageLabel)
+                    .contentTransition(.numericText())
+                    .animation(animateFigures ? .snappy(duration: 0.65) : nil, value: latestBatteryPercentageLabel)
+                Text("%")
+            }
+            .opacity(0.6)
+            .fontWeight(.bold)
+            .font(.footnote)
             if (viewModel.data == nil), let errorMessage = viewModel.errorMessage {
                 Text("Error: \(errorMessage)")
                     .opacity(0.6)
@@ -397,8 +435,41 @@ struct GraphView: View {
                         )
                     )
                 }
+                if let selection, let charge = selection.charge {
+                    RuleMark(x: .value("Time", selection.date))
+                        .foregroundStyle(.green.opacity(0.45))
+                    PointMark(
+                        x: .value("Time", selection.date),
+                        y: .value("Percentage (%)", charge.value)
+                    )
+                    .foregroundStyle(.green)
+                    .symbolSize(90)
+                }
             }
             .frame(height: secondaryChartHeight)
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    let plotOrigin = geometry[proxy.plotAreaFrame].origin
+                    Color.clear
+                        .contentShape(Rectangle())
+                        #if !os(tvOS)
+                        .gesture(graphScrub(proxy: proxy, plotOrigin: plotOrigin, origin: .charge))
+                        #endif
+                        #if os(macOS)
+                        .onContinuousHover { phase in
+                            hoverGraph(phase, proxy: proxy, plotOrigin: plotOrigin, origin: .charge)
+                        }
+                        #endif
+                        .overlay {
+                            graphCalloutAnchor(
+                                proxy: proxy,
+                                plotOrigin: plotOrigin,
+                                origin: .charge,
+                                value: selection?.charge?.value ?? 0
+                            )
+                        }
+                }
+            }
             .foregroundColor(.green)
             .chartXAxis {
                 AxisMarks(values: .stride(by: .hour, count: 3)) { _ in
@@ -420,10 +491,18 @@ struct GraphView: View {
         .padding()
 #endif
         .onAppear {
+            animateFigures = GraphFigureAnimation.shouldAnimate(lastBackground: viewModel.lastEnteredBackground)
             if viewModel.isDemoMode || viewModel.loginMode == .fleetAPI {
                 viewModel.fetchFleetAPIHistory()
             }
             isGraphFocused = true
+        }
+        .onChange(of: selectedGraph) { _ in
+            selection = nil
+        }
+        .onChange(of: viewModel.currentDateLabel) { _ in
+            selection = nil
+            animateFigures = false
         }
         .focusable() // Still needed to make it focusable
         .focused($isGraphFocused) // Bind focus state
@@ -468,6 +547,105 @@ struct GraphView: View {
 #endif
     }
 
+    #if !os(tvOS)
+    private func graphScrub(proxy: ChartProxy, plotOrigin: CGPoint, origin: GraphSelectionOrigin) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                selectGraph(at: value.location, proxy: proxy, plotOrigin: plotOrigin, origin: origin)
+            }
+    }
+    #endif
+
+    #if os(macOS)
+    private func hoverGraph(_ phase: HoverPhase, proxy: ChartProxy, plotOrigin: CGPoint, origin: GraphSelectionOrigin) {
+        switch phase {
+        case .active(let location):
+            selectGraph(at: location, proxy: proxy, plotOrigin: plotOrigin, origin: origin)
+        case .ended:
+            if selection?.origin == origin {
+                selection = nil
+            }
+        }
+    }
+    #endif
+
+    private func selectGraph(at location: CGPoint, proxy: ChartProxy, plotOrigin: CGPoint, origin: GraphSelectionOrigin) {
+        let x = location.x - plotOrigin.x
+        guard let date = proxy.value(atX: x, as: Date.self) else { return }
+        let series = origin == .power ? powerHistory : viewModel.batteryPercentageHistory
+        guard let touched = GraphScrubber.nearest(in: series, to: date) else { return }
+        let power = origin == .power ? touched : GraphScrubber.nearest(in: powerHistory, to: touched.date)
+        guard let power else { return }
+        let charge = origin == .charge ? touched : GraphScrubber.nearest(in: viewModel.batteryPercentageHistory, to: touched.date)
+        selection = GraphSelection(date: touched.date, power: power, charge: charge, origin: origin)
+    }
+
+    @ViewBuilder
+    private func graphSelectionMarks(selection: GraphSelection, proxy: ChartProxy, plotOrigin: CGPoint) -> some View {
+        if let point = projectedPoint(
+            proxy: proxy,
+            plotOrigin: plotOrigin,
+            date: selection.date,
+            value: selection.power.value / valuetoKw
+        ) {
+            Path { path in
+                path.move(to: CGPoint(x: point.x, y: plotOrigin.y))
+                path.addLine(to: CGPoint(x: point.x, y: point.y))
+            }
+            .stroke(colorForPoint(selection.power, graph: selectedGraph).opacity(0.7), lineWidth: 1)
+            Circle()
+                .fill(colorForPoint(selection.power, graph: selectedGraph))
+                .frame(width: 10, height: 10)
+                .position(point)
+        }
+    }
+
+    @ViewBuilder
+    private func graphCalloutAnchor(proxy: ChartProxy, plotOrigin: CGPoint, origin: GraphSelectionOrigin, value: Double) -> some View {
+        if let selection, selection.origin == origin,
+           let point = projectedPoint(proxy: proxy, plotOrigin: plotOrigin, date: selection.date, value: value) {
+            // Spacers put the anchor in the layout at the sample. `.position` draws it there
+            // but the popover still attaches to the unplaced frame.
+            VStack(spacing: 0) {
+                Color.clear.frame(height: max(point.y, 0))
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: max(point.x, 0))
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        #if !os(tvOS)
+                        .popover(
+                            isPresented: calloutPresented(for: origin),
+                            attachmentAnchor: .point(.center),
+                            arrowEdge: .bottom
+                        ) {
+                            GraphPointCallout(
+                                selection: selection,
+                                showLessPrecision: viewModel.showLessPrecision
+                            )
+                            .presentationCompactAdaptation(.popover)
+                        }
+                        #endif
+                    Spacer(minLength: 0)
+                }
+                Spacer(minLength: 0)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    #if !os(tvOS)
+    private func calloutPresented(for origin: GraphSelectionOrigin) -> Binding<Bool> {
+        Binding(
+            get: { selection?.origin == origin },
+            set: { isPresented in
+                if !isPresented, selection?.origin == origin {
+                    selection = nil
+                }
+            }
+        )
+    }
+    #endif
+
     var body: some View {
         Group {
 #if os(iOS)
@@ -506,6 +684,68 @@ struct GraphView: View {
 #endif
         .preferredColorScheme(.dark)
     }
+}
+
+enum GraphFigureAnimation {
+    /// Reopening the graph after the app has been away at least this long animates the new totals.
+    static let minimumAway: TimeInterval = 60
+
+    static func shouldAnimate(lastBackground: Date?, now: Date = Date()) -> Bool {
+        guard let lastBackground else { return false }
+        return now.timeIntervalSince(lastBackground) >= minimumAway
+    }
+}
+
+enum GraphSelectionOrigin {
+    case power
+    case charge
+}
+
+struct GraphSelection: Identifiable {
+    var id: Date { date }
+    let date: Date
+    let power: HistoricalDataPoint
+    let charge: HistoricalDataPoint?
+    let origin: GraphSelectionOrigin
+}
+
+enum GraphScrubber {
+    static func nearest(in points: [HistoricalDataPoint], to date: Date) -> HistoricalDataPoint? {
+        points.min { lhs, rhs in
+            abs(lhs.date.timeIntervalSince(date)) < abs(rhs.date.timeIntervalSince(date))
+        }
+    }
+}
+
+private struct GraphPointCallout: View {
+    let selection: GraphSelection
+    let showLessPrecision: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(selection.date, format: .dateTime.hour().minute())
+                .font(.headline)
+                .lineLimit(1)
+            Text(graphPointReading(
+                kilowatts: selection.power.value / valuetoKw,
+                chargePercent: selection.charge?.value,
+                showLessPrecision: showLessPrecision
+            ))
+            .lineLimit(1)
+        }
+        .fixedSize(horizontal: true, vertical: true)
+        .frame(minWidth: 220, alignment: .leading)
+        .padding(12)
+        .foregroundStyle(.primary)
+    }
+}
+
+/// Same reading as the home Powerwall line: kW at the display precision, then ` · ` and the charge.
+func graphPointReading(kilowatts: Double, chargePercent: Double?, showLessPrecision: Bool) -> String {
+    let precision = showLessPrecision ? "%.1f" : "%.3f"
+    let power = formatPowerValue(kilowatts, precision: precision, showLessPrecision: showLessPrecision)
+    guard let chargePercent else { return "\(power) kW" }
+    return "\(power) kW · \(String(format: "%.1f", chargePercent))%"
 }
 
 // Helper function to interpolate zero crossing

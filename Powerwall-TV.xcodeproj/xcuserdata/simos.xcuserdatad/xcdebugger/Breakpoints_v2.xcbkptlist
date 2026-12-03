@@ -16,7 +16,7 @@
             endingColumnNumber = "9223372036854775807"
             startingLineNumber = "279"
             endingLineNumber = "279"
-            landmarkName = "graphBody(primaryChartHeight:secondaryChartHeight:iOSTopPadding:iOSCloseTopPadding:)"
+            landmarkName = "graphBody(primaryChartHeight:secondaryChartHeight:iOSTopPadding:)"
             landmarkType = "7">
          </BreakpointContent>
       </BreakpointProxy>
@@ -32,8 +32,8 @@
             endingColumnNumber = "9223372036854775807"
             startingLineNumber = "27"
             endingLineNumber = "27"
-            landmarkName = "GraphType"
-            landmarkType = "13">
+            landmarkName = "GraphView"
+            landmarkType = "14">
          </BreakpointContent>
       </BreakpointProxy>
       <BreakpointProxy
@@ -48,7 +48,7 @@
             endingColumnNumber = "9223372036854775807"
             startingLineNumber = "242"
             endingLineNumber = "242"
-            landmarkName = "graphBody(primaryChartHeight:secondaryChartHeight:iOSTopPadding:iOSCloseTopPadding:)"
+            landmarkName = "graphBody(primaryChartHeight:secondaryChartHeight:iOSTopPadding:)"
             landmarkType = "7">
          </BreakpointContent>
       </BreakpointProxy>

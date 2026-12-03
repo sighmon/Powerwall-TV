@@ -562,6 +562,9 @@ struct ContentView: View {
 #endif
         }
         .onChange(of: scenePhase) { phase in
+            if phase == .background {
+                viewModel.lastEnteredBackground = Date()
+            }
             viewModel.noteSceneAttention(Self.attention(for: phase))
         }
         .onDisappear {

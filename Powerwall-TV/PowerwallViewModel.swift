@@ -90,6 +90,8 @@ class PowerwallViewModel: ObservableObject {
     /// Off-screen pauses playback. Visible but unfocused pauses only when
     /// `pauseAnimationWhenUnfocused` is on. Not saved.
     @Published var appAttention: AppAttention = .focused
+    /// When the app last entered the background. The graph uses this to animate fresh figures.
+    var lastEnteredBackground: Date?
     private var sceneAttention: AppAttention = .focused
     private var windowAttention: AppAttention?
 
