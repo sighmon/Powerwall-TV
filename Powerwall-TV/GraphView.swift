@@ -362,6 +362,17 @@ struct GraphView: View {
                                 plotOrigin: plotOrigin
                             )
                         }
+                        if let endpoint = GraphEndpoint.latest(in: powerHistory, on: viewModel.currentEndDate),
+                           selection?.date != endpoint.date,
+                           let point = projectedPoint(
+                            proxy: proxy,
+                            plotOrigin: plotOrigin,
+                            date: endpoint.date,
+                            value: endpoint.value / valuetoKw
+                           ) {
+                            GraphBeacon(color: colorForPoint(endpoint, graph: selectedGraph))
+                                .position(point)
+                        }
                     }
                     .contentShape(Rectangle())
                     #if !os(tvOS)
@@ -382,6 +393,7 @@ struct GraphView: View {
                     }
                 }
             }
+            .modifier(TodayChartDomain(date: viewModel.currentEndDate))
             .chartXAxis {
                 AxisMarks(values: .stride(by: .hour, count: 3)) { value in
                     AxisGridLine()
@@ -435,23 +447,30 @@ struct GraphView: View {
                         )
                     )
                 }
-                if let selection, let charge = selection.charge {
+                if let selection {
                     RuleMark(x: .value("Time", selection.date))
                         .foregroundStyle(.green.opacity(0.45))
-                    PointMark(
-                        x: .value("Time", selection.date),
-                        y: .value("Percentage (%)", charge.value)
-                    )
-                    .foregroundStyle(.green)
-                    .symbolSize(90)
                 }
             }
             .frame(height: secondaryChartHeight)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
                     let plotOrigin = geometry[proxy.plotAreaFrame].origin
-                    Color.clear
-                        .contentShape(Rectangle())
+                    ZStack {
+                        if let endpoint = GraphEndpoint.latest(in: viewModel.batteryPercentageHistory, on: viewModel.currentEndDate),
+                           selection?.date != endpoint.date,
+                           let point = projectedPoint(proxy: proxy, plotOrigin: plotOrigin, date: endpoint.date, value: endpoint.value) {
+                            GraphBeacon(color: .green)
+                                .position(point)
+                        }
+                        if let selection, let charge = selection.charge,
+                           let point = projectedPoint(proxy: proxy, plotOrigin: plotOrigin, date: selection.date, value: charge.value) {
+                            GraphBeacon(color: .green)
+                                .position(point)
+                        }
+                        Color.clear
+                            .contentShape(Rectangle())
+                    }
                         #if !os(tvOS)
                         .gesture(graphScrub(proxy: proxy, plotOrigin: plotOrigin, origin: .charge))
                         #endif
@@ -471,6 +490,7 @@ struct GraphView: View {
                 }
             }
             .foregroundColor(.green)
+            .modifier(TodayChartDomain(date: viewModel.currentEndDate))
             .chartXAxis {
                 AxisMarks(values: .stride(by: .hour, count: 3)) { _ in
                     AxisGridLine()
@@ -593,9 +613,7 @@ struct GraphView: View {
                 path.addLine(to: CGPoint(x: point.x, y: point.y))
             }
             .stroke(colorForPoint(selection.power, graph: selectedGraph).opacity(0.7), lineWidth: 1)
-            Circle()
-                .fill(colorForPoint(selection.power, graph: selectedGraph))
-                .frame(width: 10, height: 10)
+            GraphBeacon(color: colorForPoint(selection.power, graph: selectedGraph))
                 .position(point)
         }
     }
@@ -683,6 +701,59 @@ struct GraphView: View {
         .defaultFocus($isGraphFocused, true, priority: .userInitiated)
 #endif
         .preferredColorScheme(.dark)
+    }
+}
+
+private struct GraphBeacon: View {
+    var color: Color
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(color.opacity(0.85), lineWidth: 2)
+                .frame(width: pulse ? 26 : 8, height: pulse ? 26 : 8)
+                .opacity(pulse ? 0 : 0.9)
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
+        }
+        .allowsHitTesting(false)
+        .onAppear {
+            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) {
+                pulse = true
+            }
+        }
+    }
+}
+
+enum GraphEndpoint {
+    /// The latest sample when the chart is Today. Past days have no live end.
+    static func latest(in points: [HistoricalDataPoint], on date: Date, now: Date = Date(), calendar: Calendar = .current) -> HistoricalDataPoint? {
+        guard GraphDayRange.fullDay(containing: date, now: now, calendar: calendar) != nil else { return nil }
+        return points.max { $0.date < $1.date }
+    }
+}
+
+enum GraphDayRange {
+    /// Today is drawn from midnight to the next midnight, including hours that have not happened yet.
+    static func fullDay(containing date: Date, now: Date = Date(), calendar: Calendar = .current) -> ClosedRange<Date>? {
+        guard calendar.isDate(date, inSameDayAs: now) else { return nil }
+        let start = calendar.startOfDay(for: date)
+        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return nil }
+        return start...end
+    }
+}
+
+private struct TodayChartDomain: ViewModifier {
+    let date: Date
+
+    func body(content: Content) -> some View {
+        if let domain = GraphDayRange.fullDay(containing: date) {
+            content.chartXScale(domain: domain)
+        } else {
+            content
+        }
     }
 }
 

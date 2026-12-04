@@ -27,6 +27,36 @@ struct GraphScrubberTests {
         #expect(GraphFigureAnimation.shouldAnimate(lastBackground: now.addingTimeInterval(-3600), now: now))
     }
 
+    @Test func todayGraphIncludesTheHoursStillToCome() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let start = calendar.date(from: DateComponents(year: 2026, month: 11, day: 30))!
+        let now = start.addingTimeInterval(15 * 3600)
+        let domain = GraphDayRange.fullDay(containing: now, now: now, calendar: calendar)
+        #expect(domain?.lowerBound == start)
+        #expect(domain?.upperBound == start.addingTimeInterval(24 * 3600))
+        let yesterday = start.addingTimeInterval(-3600)
+        #expect(GraphDayRange.fullDay(containing: yesterday, now: now, calendar: calendar) == nil)
+    }
+
+    @Test func todayBeaconSitsOnTheLatestSample() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let start = calendar.date(from: DateComponents(year: 2026, month: 11, day: 30))!
+        let now = start.addingTimeInterval(15 * 3600)
+        let points = [0, 6, 14].map { hour in
+            HistoricalDataPoint(
+                date: start.addingTimeInterval(TimeInterval(hour) * 3600),
+                value: Double(hour),
+                from: nil,
+                to: nil,
+                source: nil
+            )
+        }
+        #expect(GraphEndpoint.latest(in: points, on: now, now: now, calendar: calendar)?.value == 14)
+        #expect(GraphEndpoint.latest(in: points, on: start.addingTimeInterval(-3600), now: now, calendar: calendar) == nil)
+    }
+
     @Test func graphPointReadingMatchesTheHomePowerwallLine() {
         #expect(graphPointReading(kilowatts: 1.234, chargePercent: 80.04, showLessPrecision: false) == "1.234 kW · 80.0%")
         #expect(graphPointReading(kilowatts: -1.234, chargePercent: 80, showLessPrecision: false) == "-1.234 kW · 80.0%")
