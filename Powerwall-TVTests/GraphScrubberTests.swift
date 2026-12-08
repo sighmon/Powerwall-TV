@@ -39,6 +39,33 @@ struct GraphScrubberTests {
         #expect(GraphDayRange.fullDay(containing: yesterday, now: now, calendar: calendar) == nil)
     }
 
+    @Test func aFlickChangesTheDayAndADragShowsTheTooltip() {
+        let flick = CGSize(width: -80, height: 8)
+        let flickEnd = CGSize(width: -280, height: 12)
+        #expect(GraphDaySwipe.changesDay(translation: flick, predictedEnd: flickEnd))
+        #expect(!GraphDaySwipe.showsTooltip(predictedEnd: flickEnd))
+
+        let drag = CGSize(width: -90, height: 10)
+        let dragEnd = CGSize(width: -100, height: 12)
+        #expect(!GraphDaySwipe.changesDay(translation: drag, predictedEnd: dragEnd))
+        #expect(GraphDaySwipe.showsTooltip(predictedEnd: dragEnd))
+
+        let tap = CGSize(width: 4, height: 2)
+        #expect(!GraphDaySwipe.changesDay(translation: tap, predictedEnd: tap))
+        #expect(GraphDaySwipe.showsTooltip(predictedEnd: tap))
+
+        let verticalFlick = CGSize(width: 8, height: -80)
+        let verticalEnd = CGSize(width: 12, height: -280)
+        #expect(GraphDaySwipe.changesGraph(translation: verticalFlick, predictedEnd: verticalEnd))
+        #expect(!GraphDaySwipe.changesDay(translation: verticalFlick, predictedEnd: verticalEnd))
+        #expect(!GraphDaySwipe.showsTooltip(predictedEnd: verticalEnd))
+
+        let verticalDrag = CGSize(width: 6, height: -90)
+        let verticalDragEnd = CGSize(width: 8, height: -100)
+        #expect(!GraphDaySwipe.changesGraph(translation: verticalDrag, predictedEnd: verticalDragEnd))
+        #expect(GraphDaySwipe.showsTooltip(predictedEnd: verticalDragEnd))
+    }
+
     @Test func todayBeaconSitsOnTheLatestSample() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!

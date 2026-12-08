@@ -154,13 +154,8 @@ struct GraphView: View {
         selectedGraph = graphs[next]
     }
 
-    private func handleSwipe(_ translation: CGSize) {
-        let threshold: CGFloat = 40
-        let absX = abs(translation.width)
-        let absY = abs(translation.height)
-        guard max(absX, absY) >= threshold else { return }
-
-        if absX > absY {
+    private func handleSwipe(translation: CGSize, predictedEnd: CGSize) {
+        if GraphDaySwipe.changesDay(translation: translation, predictedEnd: predictedEnd) {
             if translation.width < 0 {
                 viewModel.goToNextDay()
             } else {
@@ -168,11 +163,8 @@ struct GraphView: View {
             }
             return
         }
-
-        if translation.height < 0 {
-            cycleGraph(-1)
-        } else {
-            cycleGraph(1)
+        if GraphDaySwipe.changesGraph(translation: translation, predictedEnd: predictedEnd) {
+            cycleGraph(translation.height < 0 ? -1 : 1)
         }
     }
 
@@ -530,7 +522,7 @@ struct GraphView: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 20)
                 .onEnded { value in
-                    handleSwipe(value.translation)
+                    handleSwipe(translation: value.translation, predictedEnd: value.predictedEndTranslation)
                 }
         )
 #endif
@@ -567,7 +559,23 @@ struct GraphView: View {
 #endif
     }
 
-    #if !os(tvOS)
+    #if os(iOS)
+    private func graphScrub(proxy: ChartProxy, plotOrigin: CGPoint, origin: GraphSelectionOrigin) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                guard GraphDaySwipe.showsTooltip(predictedEnd: value.predictedEndTranslation) else { return }
+                selectGraph(at: value.location, proxy: proxy, plotOrigin: plotOrigin, origin: origin)
+            }
+            .onEnded { value in
+                if GraphDaySwipe.changesDay(translation: value.translation, predictedEnd: value.predictedEndTranslation)
+                    || GraphDaySwipe.changesGraph(translation: value.translation, predictedEnd: value.predictedEndTranslation) {
+                    selection = nil
+                    return
+                }
+                selectGraph(at: value.location, proxy: proxy, plotOrigin: plotOrigin, origin: origin)
+            }
+    }
+    #elseif !os(tvOS)
     private func graphScrub(proxy: ChartProxy, plotOrigin: CGPoint, origin: GraphSelectionOrigin) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
@@ -732,6 +740,30 @@ enum GraphEndpoint {
     static func latest(in points: [HistoricalDataPoint], on date: Date, now: Date = Date(), calendar: Calendar = .current) -> HistoricalDataPoint? {
         guard GraphDayRange.fullDay(containing: date, now: now, calendar: calendar) != nil else { return nil }
         return points.max { $0.date < $1.date }
+    }
+}
+
+enum GraphDaySwipe {
+    /// A horizontal flick moves the day. `predictedEndTranslation` is SwiftUI's own flick estimate.
+    static func changesDay(translation: CGSize, predictedEnd: CGSize) -> Bool {
+        isFlick(travel: translation.width, cross: translation.height, predicted: predictedEnd.width, predictedCross: predictedEnd.height)
+    }
+
+    /// A vertical flick changes graph. A slow drag stays on the chart.
+    static func changesGraph(translation: CGSize, predictedEnd: CGSize) -> Bool {
+        isFlick(travel: translation.height, cross: translation.width, predicted: predictedEnd.height, predictedCross: predictedEnd.width)
+    }
+
+    static func showsTooltip(predictedEnd: CGSize) -> Bool {
+        let horizontal = abs(predictedEnd.width) > 220 && abs(predictedEnd.width) > abs(predictedEnd.height)
+        let vertical = abs(predictedEnd.height) > 220 && abs(predictedEnd.height) > abs(predictedEnd.width)
+        return !horizontal && !vertical
+    }
+
+    private static func isFlick(travel: CGFloat, cross: CGFloat, predicted: CGFloat, predictedCross: CGFloat) -> Bool {
+        let distance = abs(travel)
+        guard distance >= 36, distance > abs(cross) else { return false }
+        return abs(predicted) > distance + 60 && abs(predicted) > abs(predictedCross)
     }
 }
 
